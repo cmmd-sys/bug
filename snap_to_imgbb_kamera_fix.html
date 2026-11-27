@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<title>Snap to imgBB</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#151d30;--muted:#9aa8bf;--accent:#65d6ad;--line:#29354b}
+*{box-sizing:border-box}body{margin:0;background:linear-gradient(160deg,#111a2e,#090d18 65%);color:#f5f7fb;font:16px system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+main{width:min(760px,100%);margin:auto;padding:22px 16px 48px}
+header{text-align:center;padding:12px 0 20px}h1{font-size:clamp(28px,6vw,40px);margin:0 0 6px;letter-spacing:-1px}.sub{color:var(--muted);margin:0}
+.panel{background:rgba(21,29,48,.94);border:1px solid var(--line);border-radius:20px;padding:16px;margin:14px 0;box-shadow:0 14px 36px #0003}
+label{display:block;font-weight:650;margin-bottom:8px}.hint{font-size:13px;color:var(--muted);line-height:1.45;margin:8px 0 0}
+input[type=password],input[type=text]{width:100%;padding:13px 14px;border:1px solid #3a4964;border-radius:12px;background:#0d1525;color:white;font:inherit;outline:none}
+input:focus{border-color:var(--accent)}
+.video-wrap{position:relative;background:#05080e;border-radius:16px;overflow:hidden;aspect-ratio:4/3;display:grid;place-items:center}
+video{width:100%;height:100%;object-fit:cover}.placeholder{position:absolute;color:#aab5c8;text-align:center;padding:20px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:13px}
+button,.linkbtn{border:0;border-radius:12px;padding:13px 16px;font:650 15px system-ui;cursor:pointer;background:var(--accent);color:#092016;flex:1;min-width:125px}
+button.secondary{background:#26334a;color:#f5f7fb;border:1px solid #3b4a63}button:disabled{opacity:.45;cursor:not-allowed}
+.preview{display:none;width:100%;max-height:440px;object-fit:contain;background:#070b13;border-radius:14px}
+.status{margin-top:12px;color:#c5d0e2;font-size:14px;min-height:20px;white-space:pre-wrap}.status.error{color:#ff9b9b}.status.ok{color:#82e6bd}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(125px,1fr));gap:10px}
+.tile{background:#0d1525;border:1px solid var(--line);border-radius:13px;overflow:hidden;min-width:0}
+.tile img{width:100%;aspect-ratio:1;object-fit:cover;display:block}.tile a{display:block;color:#9be9cc;padding:8px;font-size:12px;overflow-wrap:anywhere}
+.tile button{width:calc(100% - 12px);margin:0 6px 7px;padding:8px;font-size:12px;min-width:0}
+footer{color:var(--muted);font-size:12px;text-align:center;line-height:1.5;margin-top:22px}
+@media(min-width:600px){main{padding-top:34px}.panel{padding:20px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Snap to imgBB</h1><p class="sub">Fotos aufnehmen und direkt online speichern</p></header>
+
+<!-- API-Key ist im Code hinterlegt. Achtung: Jeder, der diese HTML-Datei erhält, kann ihn auslesen. -->
+
+
+<section class="panel">
+<div class="video-wrap">
+<video id="video" autoplay playsinline muted></video>
+<div class="placeholder" id="placeholder">Tippe auf „Kamera aktivieren“ und erlaube den Zugriff</div>
+</div>
+<div class="actions">
+<button id="startBtn">Kamera aktivieren / Erlaubnis anfragen</button>
+<button id="switchBtn" class="secondary" disabled>Kamera wechseln</button>
+</div>
+</section>
+
+<section class="panel">
+<img id="preview" class="preview" alt="Foto-Vorschau">
+<canvas id="canvas" hidden></canvas>
+<div class="actions">
+<button id="captureBtn" disabled>Foto aufnehmen</button>
+<button id="retakeBtn" class="secondary" disabled>Neu aufnehmen</button>
+<button id="uploadBtn" disabled>Zu imgBB hochladen</button>
+</div>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+</section>
+
+<section class="panel">
+<h2 style="margin:0 0 12px;font-size:20px">Meine Uploads</h2>
+<div id="gallery" class="gallery"><p class="hint">Deine hochgeladenen Fotos erscheinen hier. Die Galerie bleibt bis zum Neuladen dieser Seite geöffnet.</p></div>
+</section>
+<footer>Die Kamera funktioniert normalerweise nur über HTTPS oder localhost. Erlaube den Kamerazugriff, wenn dein Browser danach fragt. Uploads werden an imgBB übertragen.</footer>
+</main>
+<script>
+(() => {
+ const IMGBB_API_KEY = "576c16080f831d88d0660baddf868b6d";
+ const $ = id => document.getElementById(id);
+ const video=$('video'), preview=$('preview'), canvas=$('canvas'), status=$('status');
+ let stream=null, facing='environment', photoBlob=null, photoUrl=null;
+ const setStatus=(msg,type='')=>{status.textContent=msg;status.className='status '+type};
+ async function stopCamera(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}video.srcObject=null}
+ async function startCamera(){
+   if(!window.isSecureContext || !navigator.mediaDevices?.getUserMedia){
+     setStatus('Der Kamerazugriff wird in diesem Öffnungsmodus blockiert. Öffne die Seite über eine HTTPS-Webadresse direkt in Safari, nicht nur in einer Dateivorschau. Dort kann Safari die Kamera-Erlaubnis anzeigen.','error');
+     return;
+   }
+   try{
+     await stopCamera();
+     setStatus('Bitte erlaube Safari den Kamerazugriff, falls die Nachfrage erscheint …');
+     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing}},audio:false});
+     video.srcObject=stream;
+     await video.play();
+     $('placeholder').hidden=true;
+     $('captureBtn').disabled=false;$('switchBtn').disabled=false;
+     setStatus('Kamera ist bereit.','ok');
+   }catch(e){
+     let msg='Kamerazugriff fehlgeschlagen.';
+     if(e.name==='NotAllowedError' || e.name==='PermissionDeniedError'){
+       msg='Safari hat den Kamerazugriff nicht erlaubt. Tippe in Safari auf „aA“ in der Adressleiste → Website-Einstellungen → Kamera → Erlauben. Öffne die Seite über HTTPS, lade sie neu und tippe erneut auf „Kamera aktivieren“.';
+     }else if(e.name==='NotFoundError' || e.name==='DevicesNotFoundError'){
+       msg='Es wurde keine verfügbare Kamera gefunden.';
+     }else if(e.name==='NotReadableError' || e.name==='TrackStartError'){
+       msg='Die Kamera wird möglicherweise gerade von einer anderen App verwendet. Schließe andere Kamera-Apps und versuche es erneut.';
+     }else{
+       msg+=' '+(e.message||e.name||'Unbekannter Fehler');
+     }
+     setStatus(msg,'error');
+   }
+ }
+ $('startBtn').addEventListener('click',startCamera);
+ $('switchBtn').addEventListener('click',async()=>{facing=facing==='environment'?'user':'environment';await startCamera()});
+ $('captureBtn').addEventListener('click',()=>{
+   if(!video.videoWidth){setStatus('Die Kamera ist noch nicht bereit.','error');return}
+   canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+   const ctx=canvas.getContext('2d');
+   if(facing==='user'){ctx.translate(canvas.width,0);ctx.scale(-1,1)}
+   ctx.drawImage(video,0,0,canvas.width,canvas.height);
+   canvas.toBlob(blob=>{
+     if(!blob){setStatus('Foto konnte nicht erstellt werden.','error');return}
+     photoBlob=blob;
+     if(photoUrl)URL.revokeObjectURL(photoUrl);
+     photoUrl=URL.createObjectURL(blob);preview.src=photoUrl;preview.style.display='block';
+     $('retakeBtn').disabled=false;$('uploadBtn').disabled=false;
+     setStatus('Foto aufgenommen. Du kannst es jetzt hochladen.','ok');
+   },'image/jpeg',.92);
+ });
+ $('retakeBtn').addEventListener('click',()=>{
+   photoBlob=null;preview.removeAttribute('src');preview.style.display='none';
+   $('uploadBtn').disabled=true;$('retakeBtn').disabled=true;setStatus('Nimm ein neues Foto auf.');
+ });
+ $('uploadBtn').addEventListener('click',async()=>{
+   const key=IMGBB_API_KEY;
+   if(!photoBlob){setStatus('Bitte nimm zuerst ein Foto auf.','error');return}
+   const btn=$('uploadBtn');btn.disabled=true;setStatus('Foto wird zu imgBB hochgeladen …');
+   try{
+     const form=new FormData();form.append('image',photoBlob,'foto.jpg');form.append('key',key);
+     const response=await fetch('https://api.imgbb.com/1/upload',{method:'POST',body:form});
+     const result=await response.json();
+     if(!response.ok||!result.success)throw new Error(result.error?.message||'Upload fehlgeschlagen (HTTP '+response.status+')');
+     const data=result.data;
+     const item=document.createElement('div');item.className='tile';
+     const img=document.createElement('img');img.src=data.display_url||data.url;img.alt='Hochgeladenes Foto';
+     const link=document.createElement('a');link.href=data.url;link.target='_blank';link.rel='noopener';link.textContent='Bild öffnen';
+     const copy=document.createElement('button');copy.className='secondary';copy.textContent='Link kopieren';
+     copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(data.url);copy.textContent='Kopiert!'}catch{copy.textContent='Kopieren nicht möglich'}});
+     item.append(img,link,copy);$('gallery').prepend(item);
+     setStatus('Upload erfolgreich! Dein Foto ist jetzt bei imgBB gespeichert.','ok');
+   }catch(e){setStatus('Upload fehlgeschlagen: '+e.message,'error')}
+   finally{btn.disabled=false}
+ });
+ window.addEventListener('beforeunload',()=>{stopCamera();if(photoUrl)URL.revokeObjectURL(photoUrl)});
+})();
+</script>
+</body>
+</html>
